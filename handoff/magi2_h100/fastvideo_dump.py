@@ -5,9 +5,10 @@
 
 MAGI2_OFFICIAL_INPUTS (optional) replaces FastVideo's starting noise with the
 official run's: SandAI draws it from the CUDA RNG, FastVideo from a CPU
-generator, so the same seed gives different noise. Prompt embeddings are not
-injected; FastVideo encodes its own, and compare.py checks them against the
-official ones.
+generator, so the same seed gives different noise. By default FastVideo encodes
+its own prompt embeddings and compare.py checks them against the official ones;
+MAGI2_INJECT_TEXT=1 also replaces them with the official ones, which isolates
+the DiT and sampler.
 
 Rank 0 writes ``inputs.pt`` and ``outputs.pt`` with the same keys as
 official_dump.py. The patch is applied at import time, so the spawned
@@ -27,6 +28,9 @@ from fastvideo.pipelines.basic.magi2 import stages as _stages
 
 DUMP_DIR = os.environ.get("MAGI2_DUMP_DIR")
 OFFICIAL_INPUTS = os.environ.get("MAGI2_OFFICIAL_INPUTS")
+INJECT_TEXT = os.environ.get("MAGI2_INJECT_TEXT", "0") == "1"
+if INJECT_TEXT and not OFFICIAL_INPUTS:
+    raise SystemExit("MAGI2_INJECT_TEXT=1 needs MAGI2_OFFICIAL_INPUTS")
 _original_forward = _stages.Magi2DenoisingStage.forward
 
 
@@ -44,6 +48,18 @@ def _forward(self, batch, fastvideo_args):
             setattr(batch, name, ref[key].to(device=mine.device, dtype=mine.dtype))
         if _is_rank0():
             print(f"[fastvideo_dump] injected official noise from {OFFICIAL_INPUTS}", flush=True)
+        if INJECT_TEXT:
+            # Replace FastVideo's own prompt embeddings with the official ones, so the
+            # comparison covers the DiT and sampler alone. The dump below then holds
+            # the injected values, which confirms the injection.
+            for name, key in (("prompt_embeds", "text"), ("negative_prompt_embeds", "negative_text")):
+                embeds = getattr(batch, name)
+                mine, theirs = embeds[0], ref[key]
+                if theirs.numel() != mine.numel() or theirs.shape[-1] != mine.shape[-1]:
+                    raise ValueError(f"{key}: official {tuple(theirs.shape)} vs FastVideo {tuple(mine.shape)}")
+                embeds[0] = theirs.reshape(mine.shape).to(device=mine.device, dtype=mine.dtype)
+            if _is_rank0():
+                print("[fastvideo_dump] injected official prompt embeddings", flush=True)
     if DUMP_DIR and _is_rank0():
         os.makedirs(DUMP_DIR, exist_ok=True)
         torch.save(
