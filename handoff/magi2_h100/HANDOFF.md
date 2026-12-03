@@ -1,5 +1,9 @@
 # MAGI-2 Preview: H100 parity run
 
+> **Round 1 is done. The next runs are in [ROUND2.md](ROUND2.md).** On a 4× H100 94 GB node, both sides run 4-way;
+> SandAI's code uses a copy of `configs/magi2_preview.json` with `cp_size` and `ep_size` set to 4. Don't set
+> `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` for FastVideo on nodes that block `pidfd_getfd`.
+
 ## Goal
 
 Produce reference data from SandAI's own MAGI-2 code and compare FastVideo's port against it on the same hardware.
