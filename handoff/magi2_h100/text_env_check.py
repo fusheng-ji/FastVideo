@@ -53,8 +53,8 @@ def _official_negative_prompt(repo: Path) -> str:
     tree = ast.parse((repo / "inference" / "pipeline" / "inference_engine.py").read_text())
     text = None
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "DEFAULT_NEGATIVE_PROMPT"
-                                                for t in node.targets):
+        if isinstance(node, ast.Assign) and any(
+                getattr(t, "id", None) == "DEFAULT_NEGATIVE_PROMPT" for t in node.targets):
             text = ast.literal_eval(node.value)
         elif isinstance(node, ast.AugAssign) and getattr(node.target, "id", None) == "DEFAULT_NEGATIVE_PROMPT":
             text += ast.literal_eval(node.value)

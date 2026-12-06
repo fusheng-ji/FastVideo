@@ -1,6 +1,7 @@
 # MAGI-2 Preview: H100 parity run
 
-> **Round 1 is done. The next runs are in [ROUND2.md](ROUND2.md).** On a 4× H100 94 GB node, both sides run 4-way;
+> **Rounds 1 and 2 are done ([ROUND2.md](ROUND2.md)). The next runs, for 1080p and image-to-video, are in
+> [ROUND3.md](ROUND3.md).** On a 4× H100 94 GB node, both sides run 4-way;
 > SandAI's code uses a copy of `configs/magi2_preview.json` with `cp_size` and `ep_size` set to 4. Don't set
 > `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` for FastVideo on nodes that block `pidfd_getfd`.
 
@@ -40,7 +41,6 @@ This folder lives on branch `magi2-h100-handoff` of `https://github.com/fusheng-
 | `official_dump.py` | Runs SandAI's `inference/pipeline/entry.py` unchanged. Global rank 0 saves `inputs.pt` (noise, prompt and negative embeddings, timesteps) and `outputs.pt` (final latents, before VAE decoding) |
 | `fastvideo_dump.py` | Runs FastVideo's `VideoGenerator` and saves the same two files with the same keys. Optionally injects the official noise |
 | `compare.py` | Prints `exact`, `rel_l2`, `max_abs` and `cosine` per tensor; `--json` also writes them to a file |
-
 
 ## 0. Hardware
 
