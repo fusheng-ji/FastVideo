@@ -155,6 +155,8 @@ _decoding = {"depth": 0}
 def _wrap_decode(original):
     # The 1080p Magi2DecodingStage falls back to DecodingStage.decode for the Wan VAE: save once, outermost.
     def decode(self, latents, fastvideo_args):
+        if _decoding["depth"] == 0 and _is_rank0():
+            print(f"[fastvideo_dump] request {_request['index']}: decoding starts", flush=True)
         _decoding["depth"] += 1
         try:
             image = original(self, latents, fastvideo_args)
@@ -162,10 +164,17 @@ def _wrap_decode(original):
             _decoding["depth"] -= 1
         path = _dump_dir()
         if _decoding["depth"] == 0 and path and _is_rank0():
-            # As the release: [0, 1] float -> uint8 by truncation, [T, H, W, 3].
-            frames = image[0].float().clamp(0, 1).permute(1, 2, 3, 0).mul(255).cpu().numpy().astype(np.uint8)
-            idx = np.linspace(0, frames.shape[0] - 1, NUM_SAVED_FRAMES).round().astype(int)
-            np.savez_compressed(os.path.join(path, "decoded_frames.npz"), frames=frames[idx], index=idx)
+            # As the release: [0, 1] float -> uint8 by truncation, [T, H, W, 3]. Pick the frames on the GPU
+            # first: copying a whole 1080p clip (6.2 GB as float) to the host stalled rank 0 in round 3.
+            started = time.time()
+            idx = np.linspace(0, image.shape[2] - 1, NUM_SAVED_FRAMES).round().astype(int)
+            picked = image[0][:, torch.as_tensor(idx, device=image.device)]
+            frames = picked.float().clamp(0, 1).permute(1, 2, 3, 0).mul(255).to(torch.uint8).cpu().numpy()
+            np.savez_compressed(os.path.join(path, "decoded_frames.npz"), frames=frames, index=idx)
+            print(
+                f"[fastvideo_dump] request {_request['index']}: decoded {tuple(image.shape)}, saved frames "
+                f"{idx.tolist()} in {time.time() - started:.1f}s",
+                flush=True)
         if _decoding["depth"] == 0 and _held_preview:
             started = time.time()
             _held_preview["swap"].to_device(_held_preview["device"])
