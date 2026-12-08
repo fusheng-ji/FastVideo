@@ -1,7 +1,7 @@
 # MAGI-2 Preview: H100 parity run
 
-> **Rounds 1 and 2 are done ([ROUND2.md](ROUND2.md)). The next runs, for 1080p and image-to-video, are in
-> [ROUND3.md](ROUND3.md).** On a 4× H100 94 GB node, both sides run 4-way;
+> **Rounds 1-3 are done ([ROUND2.md](ROUND2.md), [ROUND3.md](ROUND3.md)). The next runs, 1080p again on the fixed
+> PR 2, are in [ROUND3B.md](ROUND3B.md).** On a 4× H100 94 GB node, both sides run 4-way;
 > SandAI's code uses a copy of `configs/magi2_preview.json` with `cp_size` and `ep_size` set to 4. Don't set
 > `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` for FastVideo on nodes that block `pidfd_getfd`.
 
