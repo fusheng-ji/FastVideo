@@ -1,4 +1,4 @@
-# MAGI-2 H100 parity: round 3b (1080p again, on the fixed PR 2)
+# MAGI-2 H100 parity: round 3b (1080p again, on the fixed PR 2), attempt 3
 
 Round 3 finished everything except the full 1080p comparison:
 
@@ -32,6 +32,17 @@ because SandAI's run had just read the same files. A sequential read of the shar
 the setup below now reads them once into the page cache before each run, and the stall rule only counts time when
 GPU memory is not growing either.
 
+**Attempt 2 (2026-12-09, lrz m4): request 0 passed, request 1 ran out of memory.** Request 0 matched round 3
+(`cmp_D3b`: refined latent rel_l2 4.287e-3, cosine 0.999991; decoded frames 55.81 dB PSNR, worst frame 54.15 dB) and
+decoded 1080p in 72.4 s at a 77,080 MiB PyTorch peak. Request 1 ran out of memory as its denoising started: the worker
+held 84.85 GiB of GPU 0 and the main process another 7.87 GiB. That second number was the cause. The main process
+converted request 0's decoded clip (a CUDA tensor shared by the worker) to uint8 on GPU 0 itself, and its own
+allocator kept that memory. Reproduced on a small model: 7,444 MiB stayed reserved in the main process after each
+1080p request. Fixed in **PR 2, commit `b2137dbf7`**: the decode stage converts to uint8 in the worker and hands the
+main process host memory, as FastVideo's MiniMax-H3 decode already does. The main process now keeps 0 MiB after each
+request and the saved videos are byte-identical. The preview reload also empties the CUDA cache first. The warm-up
+changed nothing on lrz (the files were already in the page cache), yet loading took 1014 s, so allow for that.
+
 ## Setup
 
 Same node type and allocation as round 3: one 4× H100 94 GB node. **If you submit through Slurm, name every job
@@ -42,8 +53,10 @@ export WORK=...                                   # as before
 export H=$WORK/FastVideo/handoff/magi2_h100 DUMPS=$WORK/dumps/r3 C3=$WORK/dumps/r3/C3_official_1080p
 git -C $WORK/FastVideo pull
 git -C $WORK/FastVideo fetch origin new-model/magi2-1080p
-git -C $WORK/fv-1080p checkout --detach 78c2f70f37bb184719429a5753212788385be0a7
-git -C $WORK/fv-1080p log --oneline -1           # must print 78c2f70f3 [bugfix]: MAGI-2 refiner: keep the preview DiT ...
+git -C $WORK/fv-1080p checkout --detach b2137dbf72aed97d0a1d8fd9c46745d7b572da79
+git -C $WORK/fv-1080p log --oneline -2           # must print b2137dbf7 [bugfix]: MAGI-2: hand the main process host uint8
+                                                 # frames ..., then 78c2f70f3 [bugfix]: MAGI-2 refiner: keep the preview ...
+mkdir -p $DUMPS/not-green-r3b-attempt2           # attempt 2's D3b files and cmp_D3b*, moved as they are
 free -g > $DUMPS/r3b_host_mem_at_start.txt
 ```
 
@@ -63,7 +76,18 @@ ls $WORK/MAGI-2-preview-FastVideo-r3/transformer/*.safetensors $WORK/MAGI-2-prev
 free -g
 ```
 
-If the node has less free RAM than that, skip the warm-up and allow 30 more minutes for loading.
+If the node has less free RAM than that, skip the warm-up and allow 30 more minutes for loading. If `buff/cache` already
+holds the files (as on lrz in attempt 2), the warm-up only takes a minute or two; run it anyway.
+
+**Per-process GPU memory.** Besides `<run>_mem.csv`, log each process's GPU memory, so the main process can be told
+apart from the workers (stop it by its PID like the others):
+
+```bash
+nvidia-smi --query-compute-apps=timestamp,gpu_uuid,pid,used_memory --format=csv -l 15 > $DUMPS/<run>_procs.csv &
+```
+
+The main process (the `python $H/fastvideo_dump.py` you started, not its workers) should stay at its CUDA context,
+well under 1 GiB, for the whole run.
 
 **Time limits.** Give D3b 60 minutes and E3 120 minutes.
 
@@ -101,7 +125,8 @@ The log must show, per request:
 - `MAGI-2 refiner: refiner to host in X s; the preview DiT stays there until the next request`;
 - `decoding starts`, then `decoded (1, 3, 249, 1088, 1920), saved frames ...`.
 
-Request 1 must also show `MAGI-2 refiner: preview DiT back to GPU in X s` before its denoising.
+Request 1 must also show `MAGI-2 refiner: preview DiT back to GPU in X s` before its denoising, and run to its own
+`MAGI2_RESULT` line.
 
 **E3. Full 1080p on C3's noise and text, two requests,** exactly as in ROUND3.md, without
 `MAGI2_PREVIEW_HOST_DURING_DECODE`:
@@ -140,7 +165,8 @@ As before, ignore `outputs.*` in `cmp_D3b` (2 preview steps against 100).
 
 ## Then stop and send back
 
-- The four `compare.py` outputs and JSON files; both logs, `*_mem.csv`, `*_host.txt`, `r3b_host_mem_at_start.txt`,
+- The four `compare.py` outputs and JSON files; both logs, `*_mem.csv`, `*_procs.csv`, `*_host.txt`,
+  `r3b_host_mem_at_start.txt`,
   the `free -g` output after each warm-up, and every `stacks_<pid>.txt` (inside the dump folders).
 - `decoded_frames.npz` from all four request folders, the `MAGI2_RESULT` lines, and `E3_fv_1080p/magi2_req0.mp4`.
 - No `.pt` files.
@@ -150,7 +176,8 @@ branch `magi2-h100-results-r3b`. **Report any STOP right away.**
 
 ## Stop early if
 
-- D3b runs out of GPU memory anywhere: send the log, the memory CSV and the OOM message, and skip E3.
+- D3b runs out of GPU memory anywhere: send the log, both memory CSVs and the full OOM message (every line of it,
+  including PyTorch's allocated and reserved split), and skip E3.
 - A run is stuck as described above: send its `stacks_<pid>.txt` files and the log, and skip E3 if it was D3b.
 - The host runs out of memory: send `*_host.txt` and the log.
 - A shape mismatch, or an expected log line missing.
