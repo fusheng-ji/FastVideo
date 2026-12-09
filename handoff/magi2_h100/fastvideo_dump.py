@@ -19,6 +19,9 @@ MAGI2_PREVIEW_HOST_DURING_DECODE=1
                         1080p: keep the preview DiT in host memory until the Turbo VAE decode is done, as the
                         release does, instead of moving it back to the GPU straight after the refiner (PR 2's
                         behaviour). Only for measuring whether that is what makes 1080p fit on 80-94 GB cards.
+MAGI2_STACK_EVERY=S     Every S seconds (default 600; 0 turns it off), each process (the main one and every
+                        worker) appends the Python stacks of all its threads to $MAGI2_DUMP_DIR/stacks_<pid>.txt.
+                        Uses faulthandler, so it works where py-spy cannot attach (ptrace_scope=2).
 MAGI2_REPEAT=N          Generate N times in one process (default 1). Request k dumps into
                         $MAGI2_DUMP_DIR/req<k>; with N=1 it dumps into $MAGI2_DUMP_DIR itself. Repeats measure
                         FastVideo's run-to-run noise and the timing of a request after the first.
@@ -30,6 +33,7 @@ The patches are applied at import time, so the spawned FastVideo workers (which 
 as ``__mp_main__``) get them too.
 """
 
+import faulthandler
 import json
 import os
 import sys
@@ -60,6 +64,13 @@ if INJECT_TEXT and not OFFICIAL_INPUTS:
 if INJECT_PREVIEW and not OFFICIAL_REFINER:
     raise SystemExit("MAGI2_INJECT_PREVIEW=1 needs MAGI2_OFFICIAL_REFINER")
 REF_TOKENS_KEY = getattr(_stages, "REF_SPECIAL_TOKENS_KEY", None)
+STACK_EVERY = int(os.environ.get("MAGI2_STACK_EVERY", "600"))
+if DUMP_ROOT and STACK_EVERY > 0:
+    # Runs at import, so in every spawned worker too. The file must stay open for faulthandler.
+    os.makedirs(DUMP_ROOT, exist_ok=True)
+    _stack_path = os.path.join(DUMP_ROOT, f"stacks_{os.getpid()}.txt")
+    _stack_file = open(_stack_path, "a")  # noqa: SIM115
+    faulthandler.dump_traceback_later(STACK_EVERY, repeat=True, file=_stack_file)
 NUM_SAVED_FRAMES = 8
 
 # Each worker counts the requests it has denoised; every hook of a request writes to that request's folder.

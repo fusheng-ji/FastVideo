@@ -24,6 +24,14 @@ Both are fixed:
 - **`fastvideo_dump.py`** now picks the 8 frames on the GPU, and prints `decoding starts` and
   `decoded ..., saved frames ... in X s` for each request, so the decode time is in the log.
 
+**Attempt 1 (2026-12-09, lrz m4) was stopped while loading, wrongly.** Its stall rule (15 minutes without output)
+fired during the preview DiT's weight load, which was still progressing: GPU memory rose steadily to 42 GB per GPU.
+FastVideo reads its slices of the shards at only about 150 MB/s in total when they are not in the page cache. Round
+3's D3h loaded at the same rate on 8q and took 23.5 minutes. D3 and the image-to-video runs loaded in about 6 minutes,
+because SandAI's run had just read the same files. A sequential read of the shards runs at about 1 GB/s (`dd`), so
+the setup below now reads them once into the page cache before each run, and the stall rule only counts time when
+GPU memory is not growing either.
+
 ## Setup
 
 Same node type and allocation as round 3: one 4× H100 94 GB node. **If you submit through Slurm, name every job
@@ -45,15 +53,29 @@ No new download or conversion: `$WORK/MAGI-2-preview-FastVideo-r3` and round 3's
 Log GPU and host memory for both runs as in round 3 (`nvidia-smi ... -l 5` into `<run>_mem.csv`, `free -g -s 10`
 into `<run>_host.txt`, each stopped by its own PID).
 
-**Time limits.** Give D3b 60 minutes and E3 120 minutes. Round 3's D3h spent 28 of its 60 minutes loading.
-
-**If a run stops printing** for 15 minutes after `decoding starts` (or anywhere else), it is stuck, not slow: SandAI's
-whole decode took about a minute. Before killing it, record where each process is, if `py-spy` is available
-(`pip install py-spy` in the FastVideo venv otherwise; it does not touch the run):
+**Warm the page cache right before each FastVideo run** (about 4 minutes at 1 GB/s for 242 GB; the node needs that
+much free RAM, which 8q had). Use the same two directories, then check that `buff/cache` in `free -g` grew by about
+240 GB:
 
 ```bash
-for pid in $(pgrep -f fastvideo_dump.py); do py-spy dump --pid $pid; done > $DUMPS/<run>_stacks.txt 2>&1
+ls $WORK/MAGI-2-preview-FastVideo-r3/transformer/*.safetensors $WORK/MAGI-2-preview-FastVideo-r3/transformer_2/*.safetensors \
+    | xargs -P 8 -I{} cat {} > /dev/null
+free -g
 ```
+
+If the node has less free RAM than that, skip the warm-up and allow 30 more minutes for loading.
+
+**Time limits.** Give D3b 60 minutes and E3 120 minutes.
+
+**When is a run stuck?**
+- **During loading** (before the first `Running pipeline stages` line), it is stuck only if, for 15 minutes, there is
+  no new log line **and** GPU memory in `<run>_mem.csv` has not grown. A slow load keeps raising GPU memory.
+- **After `Running pipeline stages`**, 15 minutes without any new log output (progress-bar updates count) means
+  stuck: SandAI's whole 1080p decode took about a minute, and every stage prints something.
+
+**Stacks.** `py-spy` cannot attach on nodes with `ptrace_scope=2` (lrz). `fastvideo_dump.py` now writes its own:
+every 10 minutes (`MAGI2_STACK_EVERY`, in seconds), the main process and each worker append the Python stacks of all
+their threads to `$MAGI2_DUMP_DIR/stacks_<pid>.txt`. Nothing needs attaching; send those files with the results.
 
 ## Runs, in this order
 
@@ -119,7 +141,7 @@ As before, ignore `outputs.*` in `cmp_D3b` (2 preview steps against 100).
 ## Then stop and send back
 
 - The four `compare.py` outputs and JSON files; both logs, `*_mem.csv`, `*_host.txt`, `r3b_host_mem_at_start.txt`,
-  and any `*_stacks.txt`.
+  the `free -g` output after each warm-up, and every `stacks_<pid>.txt` (inside the dump folders).
 - `decoded_frames.npz` from all four request folders, the `MAGI2_RESULT` lines, and `E3_fv_1080p/magi2_req0.mp4`.
 - No `.pt` files.
 
@@ -129,6 +151,6 @@ branch `magi2-h100-results-r3b`. **Report any STOP right away.**
 ## Stop early if
 
 - D3b runs out of GPU memory anywhere: send the log, the memory CSV and the OOM message, and skip E3.
-- A run is stuck as described above: send `*_stacks.txt` and the log, and skip E3 if it was D3b.
+- A run is stuck as described above: send its `stacks_<pid>.txt` files and the log, and skip E3 if it was D3b.
 - The host runs out of memory: send `*_host.txt` and the log.
 - A shape mismatch, or an expected log line missing.
