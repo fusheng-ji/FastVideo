@@ -169,10 +169,14 @@ def _wrap_decode(original):
         if _decoding["depth"] == 0 and _is_rank0():
             print(f"[fastvideo_dump] request {_request['index']}: decoding starts", flush=True)
         _decoding["depth"] += 1
+        decode_started = time.time()
         try:
             image = original(self, latents, fastvideo_args)
+            if _decoding["depth"] == 1 and torch.cuda.is_available():
+                torch.cuda.synchronize()
         finally:
             _decoding["depth"] -= 1
+        decode_s = time.time() - decode_started
         path = _dump_dir()
         if _decoding["depth"] == 0 and path and _is_rank0():
             # As the release: [0, 1] float -> uint8 by truncation, [T, H, W, 3]. Pick the frames on the GPU
@@ -183,8 +187,8 @@ def _wrap_decode(original):
             frames = picked.float().clamp(0, 1).permute(1, 2, 3, 0).mul(255).to(torch.uint8).cpu().numpy()
             np.savez_compressed(os.path.join(path, "decoded_frames.npz"), frames=frames, index=idx)
             print(
-                f"[fastvideo_dump] request {_request['index']}: decoded {tuple(image.shape)}, saved frames "
-                f"{idx.tolist()} in {time.time() - started:.1f}s",
+                f"[fastvideo_dump] request {_request['index']}: decoded {tuple(image.shape)} in {decode_s:.1f}s "
+                f"(cuDNN {torch.backends.cudnn.version()}), saved frames {idx.tolist()} in {time.time() - started:.1f}s",
                 flush=True)
         if _decoding["depth"] == 0 and _held_preview:
             started = time.time()

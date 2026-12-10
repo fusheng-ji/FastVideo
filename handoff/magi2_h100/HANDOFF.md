@@ -1,8 +1,8 @@
 # MAGI-2 Preview: H100 parity run
 
-> **Rounds 1-3c are done ([ROUND2.md](ROUND2.md), [ROUND3.md](ROUND3.md), [ROUND3B.md](ROUND3B.md),
-> [ROUND3C.md](ROUND3C.md)). The next runs, timing the Turbo VAE decode with newer cuDNN versions, are in
-> [ROUND3D.md](ROUND3D.md).** On a 4× H100 94 GB node, both sides run 4-way;
+> **Rounds 1-3d are done ([ROUND2.md](ROUND2.md), [ROUND3.md](ROUND3.md), [ROUND3B.md](ROUND3B.md),
+> [ROUND3C.md](ROUND3C.md), [ROUND3D.md](ROUND3D.md)). The next runs, whole 1080p and 540p requests with a fast
+> cuDNN, are in [ROUND3E.md](ROUND3E.md).** On a 4× H100 94 GB node, both sides run 4-way;
 > SandAI's code uses a copy of `configs/magi2_preview.json` with `cp_size` and `ep_size` set to 4. Don't set
 > `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` for FastVideo on nodes that block `pidfd_getfd`.
 
