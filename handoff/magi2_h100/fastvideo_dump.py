@@ -65,6 +65,8 @@ if INJECT_PREVIEW and not OFFICIAL_REFINER:
     raise SystemExit("MAGI2_INJECT_PREVIEW=1 needs MAGI2_OFFICIAL_REFINER")
 REF_TOKENS_KEY = getattr(_stages, "REF_SPECIAL_TOKENS_KEY", None)
 STACK_EVERY = int(os.environ.get("MAGI2_STACK_EVERY", "600"))
+# A worker killed by a fatal signal (SIGSEGV, SIGABRT, ...) prints its Python stack to stderr, i.e. into the log.
+faulthandler.enable(all_threads=True)
 if DUMP_ROOT and STACK_EVERY > 0:
     # Runs at import, so in every spawned worker too. The file must stay open for faulthandler.
     os.makedirs(DUMP_ROOT, exist_ok=True)
